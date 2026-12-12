@@ -35,8 +35,8 @@ from urllib3.util.retry import Retry
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
-# --- POPRAWKA: Parametryzacja i czysty URL ---
-source_period = notebookutils.notebook.getParameter("source_period", "2026-01")
+# --- POPRAWKA: Parametryzacja (zostanie nadpisane przez Fabric Pipeline) ---
+source_period = "2026-01"
 source_file_name = f"yellow_tripdata_{source_period}.parquet"
 source_url = f"https://d37ci6vzurychx.cloudfront.net/trip-data/{source_file_name}"
 
@@ -105,7 +105,6 @@ def download_to_local_file():
                 expected_content_length = int(content_length_header)
 
             with open(local_temporary_file, "wb") as output_file:
-                # --- POPRAWKA: Obsługa zerwania połączenia w trakcie pobierania ---
                 try:
                     for chunk in response.iter_content(chunk_size=download_chunk_size_bytes):
                         if not chunk:
@@ -240,18 +239,58 @@ try:
         bronze_dataframe, expected_bronze_columns, parquet_validation["source_record_count"], ingestion_started_at
     )
     
+    ingestion_completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    execution_duration_seconds = (ingestion_completed_at - ingestion_started_at).total_seconds()
+    
     result_payload = {
         "status": "PASSED",
+        "source_url": source_url,
+        "source_file": source_file_name,
+        "source_period": source_period,
+        "spark_source_path": spark_source_path,
+        "bronze_table": bronze_table_display_name,
         "source_record_count": parquet_validation["source_record_count"],
         "bronze_record_count": persisted_record_count,
+        "source_column_count": parquet_validation["source_column_count"],
+        "bronze_column_count": len(expected_bronze_columns),
+        "bronze_datetime_types": {
+            column_name: spark.table(bronze_table).schema[column_name].dataType.simpleString()
+            for column_name in datetime_columns
+        },
+        "row_group_count": parquet_validation["row_group_count"],
+        "downloaded_bytes": download_result["downloaded_bytes"],
+        "content_length": download_result["content_length"],
+        "target_file_size": target_file_size,
+        "ingested_at": ingestion_started_at.isoformat(),
+        "completed_at": ingestion_completed_at.isoformat(),
+        "execution_duration_seconds": execution_duration_seconds,
     }
+
 except Exception as error:
     remove_file_if_present(local_temporary_file)
     remove_file_if_present(onelake_staging_file)
+
+    failure_payload = {
+        "status": "FAILED",
+        "source_url": source_url,
+        "source_file": source_file_name,
+        "source_period": source_period,
+        "spark_source_path": spark_source_path,
+        "bronze_table": bronze_table_display_name,
+        "error_type": type(error).__name__,
+        "error_message": str(error),
+        "failed_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    print(json.dumps(failure_payload, indent=2))
     raise
 
 remove_file_if_present(local_temporary_file)
 remove_file_if_present(onelake_staging_file)
+
+print("Bronze ingestion validation PASSED.")
+print(json.dumps(result_payload, indent=2))
+
 notebookutils.notebook.exit(json.dumps(result_payload))
 
 # METADATA ********************
