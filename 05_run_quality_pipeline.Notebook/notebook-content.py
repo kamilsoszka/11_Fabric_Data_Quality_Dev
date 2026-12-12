@@ -45,7 +45,7 @@ quality_rule_history_table = "`04_monitoring`.quality_rule_history"
 
 source_table_name = "01_bronze.yellow_taxi_trips"
 dataset_name = "yellow_taxi_trips"
-source_period = "2026-01"
+source_period = notebookutils.notebook.getParameter("source_period", "2026-01")
 freshness_sla_threshold_hours = 24
 
 expected_rule_names = [
