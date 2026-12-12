@@ -1,15 +1,16 @@
 # Fabric Data Quality and Observability Platform
 
-A production-oriented data quality and observability platform built with Microsoft Fabric, PySpark, Delta Lake, OneLake, Data Factory, GitHub integration, and Deployment Pipelines.
+A production-oriented data quality and observability platform built with Microsoft Fabric, PySpark, Delta Lake, OneLake, Data Factory, GitHub Actions, GitHub integration, and Deployment Pipelines.
 
-The project validates New York City Yellow Taxi trip records, separates valid and invalid records, records rule-level results, monitors ingestion freshness, reconciles data layers, and verifies the solution with automated negative tests.
+The project validates New York City Yellow Taxi trip records, separates valid and invalid records, records rule-level results, monitors ingestion freshness, reconciles data layers, enforces CI quality gates, and verifies the solution with automated negative and unit tests.
 
 ## Project Status
 
-**Version:** 1.0.0  
+**Version:** 1.1.0  
 **Release status:** Production-ready portfolio release  
 **Development environment:** Validated  
 **Test environment:** Validated  
+**CI pipeline:** Automated via GitHub Actions (`Pytest` + `Ruff`)  
 **Git integration:** Connected and synchronized  
 **Deployment Pipeline:** Development to Test completed successfully  
 
@@ -26,12 +27,12 @@ Operational results are persisted in monitoring tables for auditing and troubles
 
 ## Source Dataset
 
-The project uses one monthly file from the NYC Taxi and Limousine Commission Yellow Taxi Trip Records dataset.
+The project processes monthly files from the NYC Taxi and Limousine Commission Yellow Taxi Trip Records dataset (validated on January 2026 via the `source_period` parameter).
 
 | Property | Value |
 |---|---|
 | Dataset | NYC TLC Yellow Taxi Trip Records |
-| Period | January 2026 |
+| Validated period (`source_period`) | `2026-01` (January 2026) |
 | Source format | Parquet |
 | Source file | `yellow_tripdata_2026-01.parquet` |
 | Source records | 3,724,889 |
@@ -59,7 +60,7 @@ OneLake Files/01_raw
 01_bronze.yellow_taxi_trips
         |
         v
-PySpark quality validation
+PySpark quality validation (%run _shared_rules)
         |
         +-----------------------------+
         |                             |
@@ -100,7 +101,7 @@ The Lakehouse uses ordinal schema prefixes to preserve the logical processing or
 
 ## Data Quality Rules
 
-The production validation process implements nine mandatory rules.
+The production validation process implements nine mandatory rules centralized in `_shared_rules.Notebook` and imported via `%run`:
 
 | Rule | Validation |
 |---|---|
@@ -217,7 +218,7 @@ The current SLA measures ingestion freshness relative to the pipeline execution 
 
 ## Negative Tests
 
-The project contains one synthetic invalid record for each production quality rule.
+The project contains one synthetic invalid record for each production quality rule, evaluated against the shared definitions imported from `_shared_rules.Notebook`.
 
 Automated assertions verify that every expected rule is detected. Notebook execution fails if any test returns `FAILED`.
 
@@ -249,18 +250,19 @@ Each production run receives a unique `run_id`.
 
 | Item | Type | Purpose |
 |---|---|---|
+| `_shared_rules` | Notebook | Centralizes the nine quality rules (DRY Single Source of Truth via `%run`) |
 | `00_setup_environment` | Notebook | Creates the ordered Lakehouse schemas |
-| `01_ingest_taxi_data` | Notebook | Downloads, validates, type-normalizes, and ingests the Parquet source |
+| `01_ingest_taxi_data` | Notebook | Downloads, validates, type-normalizes, and ingests the Parquet source for `source_period` |
 | `02_profile_data` | Notebook | Profiles schema and missing values |
-| `03_negative_tests` | Notebook | Runs and persists nine automated negative tests |
+| `03_negative_tests` | Notebook | Runs and persists nine automated negative tests using `_shared_rules` |
 | `04_schema_validation` | Notebook | Validates and persists the 23-column schema contract |
-| `05_run_quality_pipeline` | Notebook | Executes the production quality process |
-| `06_data_quality_pipeline` | Data Pipeline | Orchestrates the production notebook |
+| `05_run_quality_pipeline` | Notebook | Executes the production quality process using `_shared_rules` |
+| `06_data_quality_pipeline` | Data Pipeline | Orchestrates execution with `source_period` parameterization, retries, and failure handling |
 | `lh_data_quality` | Lakehouse | Stores source files, Delta tables, and monitoring results |
 
 ## Pipeline Error Handling
 
-The Fabric Data Pipeline contains:
+The Fabric Data Pipeline (`06_data_quality_pipeline`) passes the `source_period` parameter (e.g., `"2026-01"`) to downstream notebooks, applies built-in retry policies for transient faults, and handles failures explicitly:
 
 - `Run_Quality_Pipeline`, which executes `05_run_quality_pipeline`
 - `Quality_Pipeline_Failed`, which is connected through the `On failure` path
@@ -280,8 +282,8 @@ The solution uses two Fabric workspaces:
 
 | Stage | Workspace |
 |---|---|
-| Development | `fabric-data-quality-dev` |
-| Test | `fabric-data-quality-test` |
+| Development | `11_Fabric_Data_Quality_Dev` |
+| Test | `11_Fabric_Data_Quality_Test` |
 
 The Deployment Pipeline is named:
 
@@ -313,7 +315,7 @@ The Development workspace is connected to this GitHub repository.
 |---|---|
 | Provider | GitHub |
 | Branch | `main` |
-| Workspace | `fabric-data-quality-dev` |
+| Workspace | `11_Fabric_Data_Quality_Dev` |
 | Synchronization | Workspace to Git |
 | Pending Fabric changes after synchronization | 0 |
 
@@ -324,10 +326,31 @@ The GitHub fine-grained personal access token is restricted to this repository a
 
 No token or secret is stored in the repository.
 
+## CI/CD and Quality Assurance
+
+The platform enforces code quality, business-rule consistency, and deployment reliability across local development, GitHub, and Microsoft Fabric:
+
+- **Automated Continuous Integration (GitHub Actions):**
+  - Triggered automatically on every `push` to prevent regressions from entering `main`.
+  - Installs isolated development dependencies via `requirements-dev.txt` and runs the CI workflow defined in `.github/workflows/ci.yml`.
+- **Unit Testing & Data Contracts (`Pytest`):**
+  - Executes `tests/test_quality_rules.py` to validate data quality rule logic and data contracts locally without spinning up a Fabric Spark cluster.
+- **Linting & Formatting (`Ruff`):**
+  - Enforces Python code style, static checks, and formatting rules configured centrally in `pyproject.toml`.
+- **DRY Rule Management (`_shared_rules`):**
+  - Centralizes all nine production quality rules in `_shared_rules.Notebook`, imported via `%run` across validation and negative-test notebooks to maintain a Single Source of Truth.
+- **Parameterized Orchestration (Fabric Data Factory):**
+  - Injects `source_period` dynamically from `06_data_quality_pipeline` into notebooks so any monthly partition can be processed without modifying code.
+- **Continuous Deployment (Fabric Deployment Pipelines):**
+  - Promotes validated artifacts cleanly from `11_Fabric_Data_Quality_Dev` to `11_Fabric_Data_Quality_Test` alongside Git synchronization on `main`.
+
 ## Repository Structure
 
 ```text
 .
+├── .github/
+│   └── workflows/
+│       └── ci.yml
 ├── 00_setup_environment.Notebook/
 ├── 01_ingest_taxi_data.Notebook/
 ├── 02_profile_data.Notebook/
@@ -335,11 +358,16 @@ No token or secret is stored in the repository.
 ├── 04_schema_validation.Notebook/
 ├── 05_run_quality_pipeline.Notebook/
 ├── 06_data_quality_pipeline.DataPipeline/
+├── _shared_rules.Notebook/
 ├── docs/
 │   └── images/
 ├── lh_data_quality.Lakehouse/
+├── tests/
+│   └── test_quality_rules.py
 ├── LICENSE
-└── README.md
+├── pyproject.toml
+├── README.md
+└── requirements-dev.txt
 ```
 
 ## Idempotency
@@ -358,20 +386,19 @@ The current implementation supports repeatable execution in the following ways:
 ## Known Limitations
 
 - The source file is downloaded from an external HTTPS endpoint before Spark reads the Parquet file.
-- The ingestion processes one monthly file.
-- Bronze, Silver, and Quarantine processing is full-load rather than incremental.
+- Each pipeline execution processes one parameterized monthly `source_period` in full-load mode rather than incremental deltas.
 - Optional-field nulls are profiled but do not currently cause quarantine.
 - Negative monetary values are retained as potential adjustment or reversal transactions and are not classified by a dedicated business-rule dimension.
 - The 24-hour freshness SLA measures ingestion recency, not source publication timeliness.
 - Lakehouse data is not transferred by the Deployment Pipeline and must be loaded separately in each environment.
-- Alerts and external incident notifications are not included in version 1.0.0.
+- Alerts and external incident notifications are not included in version 1.1.0.
 - Secrets must remain outside notebooks, Git history, screenshots, and documentation.
 
 ## Potential Extensions
 
 Future versions can add:
 
-- parameterized monthly ingestion,
+- Dockerization of the local testing environment,
 - incremental processing and watermarks,
 - schema evolution policies,
 - configurable rule metadata,
@@ -382,8 +409,7 @@ Future versions can add:
 - explicit adjustment and reversal classification,
 - historical SLA trend analysis,
 - Microsoft Teams notifications,
-- automated pipeline scheduling,
-- CI validation and pull-request checks.
+- automated pipeline scheduling.
 
 ## Security
 
@@ -407,36 +433,38 @@ If a token is exposed, revoke it immediately in GitHub and create a replacement 
 - Delta Lake
 - Fabric Data Factory
 - Fabric Deployment Pipelines
-- GitHub
+- GitHub & GitHub Actions
+- Pytest
+- Ruff
 - NYC TLC Yellow Taxi Trip Records
 
 ## Skills Demonstrated
 
-- **Data Engineering:** Building a medallion-style architecture with Bronze, Silver, and Quarantine layers using PySpark and Delta Lake in Microsoft Fabric.
-- **Data Quality and Observability:** Implementing rule-based validation, schema contracts, reconciliation, freshness SLAs, persisted monitoring, and automated negative tests.
-- **Data Orchestration:** Managing end-to-end workflows with Fabric Data Factory pipelines and explicit failure handling.
-- **DevOps and CI/CD:** Using Fabric Deployment Pipelines for Development-to-Test promotion and GitHub integration for version control.
+- **Data Engineering:** Designing a medallion-style Lakehouse architecture (`Bronze`, `Silver`, `Quarantine`, `Monitoring`) on Microsoft Fabric and OneLake using PySpark and ACID-compliant Delta Lake tables at multi-million-row scale (3.7M+ records).
+- **DRY Architecture:** Eliminating cross-notebook code duplication by decoupling shared business logic into `_shared_rules.Notebook` and invoking it via `%run` as a Single Source of Truth.
+- **Test-Driven Data Engineering:** Validating rule contracts locally with `Pytest` and verifying production pipelines with automated synthetic negative tests (`9/9`) and strict 23-column schema contracts.
+- **Data Quality and Observability:** Implementing rule-level quarantine routing, `Bronze = Silver + Quarantine` reconciliation, 24-hour freshness SLAs, and historical run tracking.
+- **Data Orchestration:** Parameterizing `source_period` ingestion and building resilient Fabric Data Factory pipelines with retry logic and explicit `On failure` error handling.
+- **CI/CD and DevOps:** Automating `Pytest` and `Ruff` checks via GitHub Actions, enforcing code standards in `pyproject.toml`, and managing Dev-to-Test promotion through Fabric Deployment Pipelines and Git integration.
 
 ## Challenges and Lessons Learned
 
+- **Cross-notebook rule duplication and drift:** Maintaining identical quality rules across both the production pipeline (`05_run_quality_pipeline`) and the negative-test suite (`03_negative_tests`) risked logic divergence. Extracting all rules into `_shared_rules.Notebook` and importing them via `%run` established a DRY Single Source of Truth.
 - **Cross-engine timestamp compatibility:** Source `timestamp_ntz` fields were explicitly normalized to Spark `timestamp`, ensuring that Spark retained the correct semantics while the Fabric SQL analytics endpoint exposed both fields as `datetime2`.
 - **Schema contract enforcement:** A persisted 23-column validation contract detects name, order, type, missing-column, and unexpected-column changes before downstream use.
 - **Reconciliation logic:** The equality `Bronze = Silver + Quarantine` prevents silent record loss across quality-routing operations.
-- **Test-environment configuration:** Deployed notebooks require the Test Lakehouse to be attached as the default context before using partial table namespaces.
-- **Operational verification:** A successful notebook message is not sufficient by itself. Persisted table schemas, monitoring records, pipeline history, Git synchronization, and Test deployment must also be verified.
+- **Test-environment configuration:** Deployed notebooks require the Test Lakehouse (`11_Fabric_Data_Quality_Test`) to be attached as the default context before using partial table namespaces.
+- **Operational verification:** A successful notebook message is not sufficient by itself. Persisted table schemas, monitoring records, pipeline history, CI checks, Git synchronization, and Test deployment must all be verified.
 
 ## Release
 
-Version `1.0.0` represents the first portfolio-ready release of the platform. The release includes:
+Version `1.1.0` builds on the initial portfolio-ready release by introducing DRY rule management, pipeline parameterization, and automated CI quality gates:
 
-- end-to-end Development and Test validation,
-- SQL-compatible timestamp handling,
-- 23-column schema-contract enforcement,
-- nine production quality rules,
-- nine automated negative tests,
-- complete Bronze-to-Silver-and-Quarantine reconciliation,
-- freshness monitoring and run history,
-- GitHub synchronization and Fabric Deployment Pipeline verification.
+- centralized quality rules in `_shared_rules.Notebook` invoked via `%run`,
+- `source_period` parameterization across Fabric Data Factory orchestration and ingestion/quality notebooks,
+- GitHub Actions CI workflow running `Pytest` unit tests and `Ruff` linting/formatting checks on every push,
+- end-to-end validation across `11_Fabric_Data_Quality_Dev` and `11_Fabric_Data_Quality_Test`,
+- SQL-compatible timestamp handling, 23-column schema-contract enforcement, nine production quality rules, nine automated negative tests, and complete reconciliation.
 
 ## License
 
